@@ -510,6 +510,26 @@ async def test_async_trigger_ota_error_raises(hass: HomeAssistant):
 
 
 @pytest.mark.asyncio
+async def test_async_trigger_ota_403_explains_user_api_key(hass: HomeAssistant):
+    """403 Forbidden on OTA should guide the user to configure a User API key."""
+    session = MockSession()
+    session.queue_response(
+        "post", MockResponse(403, {"error": "Forbidden: user API key required"})
+    )
+
+    coordinator = _coordinator(hass)
+    coordinator.async_request_refresh = AsyncMock()
+
+    with (
+        patch.object(tronbyt_init, "async_get_clientsession", return_value=session),
+        pytest.raises(HomeAssistantError, match="User API key.*integration options"),
+    ):
+        await coordinator.async_trigger_ota("dev1")
+
+    coordinator.async_request_refresh.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_async_get_firmware_release_notes(hass: HomeAssistant):
     """Release notes helper returns parsed JSON on 200 and None on 404 or error."""
     session = MockSession()

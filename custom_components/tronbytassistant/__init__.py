@@ -576,6 +576,11 @@ class TronbytCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
         if force:
             payload["force"] = True
         async with session.post(url, headers=headers, json=payload) as response:
+            if response.status == 403:
+                raise HomeAssistantError(
+                    "OTA firmware updates require a User API key. "
+                    "Please update your API key in the TronbytAssistant integration options."
+                )
             if response.status not in (200, 202):
                 error = await response.text()
                 raise HomeAssistantError(
