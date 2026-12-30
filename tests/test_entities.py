@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from homeassistant.components.update import UpdateDeviceClass, UpdateEntityFeature
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC
 
 from custom_components.tronbytassistant import light as light_mod
@@ -64,6 +65,9 @@ def device_payload() -> dict[str, Any]:
             "installed_version": "v1.7.4",
             "latest_version": "v1.7.5",
             "update_available": True,
+            "latest_beta_version": "v1.8.0-beta.1",
+            "beta_update_available": True,
+            "beta_release_url": "https://github.com/tronbyt/firmware-esp32/releases/tag/v1.8.0-beta.1",
             "pending_update": False,
             "release_url": "https://github.com/tronbyt/firmware-esp32/releases/tag/v1.7.5",
         },
@@ -491,12 +495,70 @@ async def test_firmware_update_entity_install_and_release_notes(
 async def test_update_platform_setup_skips_non_firmware_devices(
     hass, coordinator: TronbytCoordinator
 ):
-    """Only devices with server-provided firmware status should get Update entities."""
+    """Firmware devices get stable (enabled) and beta (disabled by default) entities."""
     coordinator.data.append({"id": "dev2", "name": "Other", "firmware": None})
     hass.data.setdefault(DOMAIN, {})[DATA_COORDINATOR] = coordinator
 
     added: list[Any] = []
     await update_mod.async_setup_entry(hass, None, added.extend)
 
-    assert len(added) == 1
-    assert added[0].unique_id == "tronbyt-firmware-dev1"
+    assert len(added) == 2
+    stable, beta = added
+    assert stable.unique_id == "tronbyt-firmware-dev1"
+    assert stable.entity_registry_enabled_default is True
+    assert beta.unique_id == "tronbyt-firmware-beta-dev1"
+    assert beta.entity_registry_enabled_default is False
+
+
+@pytest.mark.asyncio
+async def test_beta_firmware_update_entity_properties_and_install(
+    coordinator: TronbytCoordinator,
+):
+    """Beta update entity tracks prereleases and falls back to installed when none exist."""
+    entity = update_mod.TronbytFirmwareUpdateEntity(coordinator, "dev1", beta=True)
+    coordinator.async_trigger_ota = AsyncMock()
+    coordinator.async_get_firmware_release_notes = AsyncMock(
+        return_value={"version": "v1.8.0-beta.1", "body": "Beta changes"}
+    )
+
+    assert entity.unique_id == "tronbyt-firmware-beta-dev1"
+    assert entity.translation_key == "beta_firmware"
+    assert entity.entity_registry_enabled_default is False
+    assert entity.installed_version == "v1.7.4"
+    assert entity.latest_version == "v1.8.0-beta.1"
+    assert (
+        entity.release_url
+        == "https://github.com/tronbyt/firmware-esp32/releases/tag/v1.8.0-beta.1"
+    )
+    assert entity.version_is_newer("v1.8.0-beta.1", "v1.7.4") is True
+
+    notes = await entity.async_release_notes()
+    assert notes == "Beta changes"
+    coordinator.async_get_firmware_release_notes.assert_awaited_once_with(
+        "dev1", "v1.8.0-beta.1"
+    )
+
+    # Clicking Install on the Beta entity must explicitly request the beta version
+    # (not version=None, which defaults to stable on the server).
+    await entity.async_install(None, False)
+    coordinator.async_trigger_ota.assert_awaited_once_with(
+        "dev1", version="v1.8.0-beta.1", force=False
+    )
+
+    # When no beta newer than stable exists, latest_version falls back to installed_version
+    # so HA shows "Up to date" rather than "Unknown", and release notes return None.
+    coordinator.data[0]["firmware"]["latest_beta_version"] = None
+    coordinator.data[0]["firmware"]["beta_update_available"] = False
+    coordinator.data[0]["firmware"]["beta_release_url"] = None
+    coordinator.async_get_firmware_release_notes.reset_mock()
+
+    assert entity.latest_version == "v1.7.4"
+    assert entity.release_url is None
+    assert entity.version_is_newer("v1.7.4", "v1.7.4") is False
+    assert await entity.async_release_notes() is None
+    coordinator.async_get_firmware_release_notes.assert_not_awaited()
+
+    coordinator.async_trigger_ota.reset_mock()
+    with pytest.raises(HomeAssistantError, match="No beta firmware"):
+        await entity.async_install(None, False)
+    coordinator.async_trigger_ota.assert_not_awaited()

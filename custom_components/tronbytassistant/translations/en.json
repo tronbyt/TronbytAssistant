@@ -111,6 +111,9 @@
     "update": {
       "firmware": {
         "name": "Firmware"
+      },
+      "beta_firmware": {
+        "name": "Beta Firmware"
       }
     }
   }

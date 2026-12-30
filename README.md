@@ -35,7 +35,8 @@ Copy the entirety of `custom_components/tronbytassistant` to your `/config/custo
 - Dim Mode Start (`time`)
 - Dim Mode Brightness (`light`)
 - Enable App (`toggle`) for each app (disabled by default)
-- Firmware (`update`) — shows installed/available firmware version, release notes, and triggers OTA updates on supported devices
+- Firmware (`update`) — shows installed/available stable firmware version, release notes, and triggers OTA updates on supported devices
+- Beta Firmware (`update`, disabled by default) — tracks prerelease firmware versions per device
 
 ## Services
 ### TronbytAssistant: Push

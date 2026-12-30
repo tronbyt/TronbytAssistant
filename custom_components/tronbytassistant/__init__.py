@@ -715,6 +715,11 @@ class TronbytCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
                 "installed_version": firmware_raw.get("installedVersion") or None,
                 "latest_version": firmware_raw.get("latestVersion") or None,
                 "update_available": bool(firmware_raw.get("updateAvailable", False)),
+                "latest_beta_version": firmware_raw.get("latestBetaVersion") or None,
+                "beta_update_available": bool(
+                    firmware_raw.get("betaUpdateAvailable", False)
+                ),
+                "beta_release_url": firmware_raw.get("betaReleaseUrl") or None,
                 "pending_update": bool(firmware_raw.get("pendingUpdate", False)),
                 "release_url": firmware_raw.get("releaseUrl") or None,
             }
