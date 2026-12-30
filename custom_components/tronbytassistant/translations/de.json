@@ -107,6 +107,11 @@
       "swap_colors": {
         "name": "Farben vertauschen"
       }
+    },
+    "update": {
+      "firmware": {
+        "name": "Firmware"
+      }
     }
   }
 }

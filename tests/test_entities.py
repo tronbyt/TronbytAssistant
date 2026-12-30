@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from homeassistant.components.update import UpdateDeviceClass, UpdateEntityFeature
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC
 
 from custom_components.tronbytassistant import light as light_mod
@@ -16,8 +17,9 @@ from custom_components.tronbytassistant import switch as switch_mod
 from custom_components.tronbytassistant import time as time_mod
 from custom_components.tronbytassistant import button as button_mod
 from custom_components.tronbytassistant import text as text_mod
+from custom_components.tronbytassistant import update as update_mod
 from custom_components.tronbytassistant.__init__ import TronbytCoordinator
-from custom_components.tronbytassistant.const import DOMAIN
+from custom_components.tronbytassistant.const import DATA_COORDINATOR, DOMAIN
 
 
 @pytest.fixture
@@ -56,6 +58,14 @@ def device_payload() -> dict[str, Any]:
             "hostname": "myhost",
             "sntp_server": "pool.ntp.org",
             "syslog_addr": "1.2.3.4",
+        },
+        "firmware": {
+            "ota_supported": True,
+            "installed_version": "v1.7.4",
+            "latest_version": "v1.7.5",
+            "update_available": True,
+            "pending_update": False,
+            "release_url": "https://github.com/tronbyt/firmware-esp32/releases/tag/v1.7.5",
         },
         "installations": [
             {"id": "477", "appID": "Custom Clock", "enabled": True},
@@ -392,3 +402,101 @@ async def test_config_select_update(coordinator: TronbytCoordinator):
     coordinator.async_update_firmware_settings.assert_awaited_once_with(
         "dev1", {"wifiPowerSave": 2}
     )
+
+
+def test_firmware_update_entity_properties(coordinator: TronbytCoordinator):
+    """Firmware update entity should expose versions, features, and status."""
+    entity = update_mod.TronbytFirmwareUpdateEntity(coordinator, "dev1")
+
+    assert entity.unique_id == "tronbyt-firmware-dev1"
+    assert entity.device_class == UpdateDeviceClass.FIRMWARE
+    assert entity.installed_version == "v1.7.4"
+    assert entity.latest_version == "v1.7.5"
+    assert entity.in_progress is False
+    assert (
+        entity.release_url
+        == "https://github.com/tronbyt/firmware-esp32/releases/tag/v1.7.5"
+    )
+    assert entity.supported_features == (
+        UpdateEntityFeature.INSTALL
+        | UpdateEntityFeature.SPECIFIC_VERSION
+        | UpdateEntityFeature.RELEASE_NOTES
+    )
+    assert entity.version_is_newer("v1.7.5", "v1.7.4") is True
+
+    # Non-OTA device (e.g. Pixoticker) should not advertise INSTALL/SPECIFIC_VERSION
+    coordinator.data[0]["firmware"]["ota_supported"] = False
+    coordinator.data[0]["firmware"]["pending_update"] = True
+    assert entity.supported_features == UpdateEntityFeature.RELEASE_NOTES
+    assert entity.in_progress is True
+
+
+def test_firmware_update_version_is_newer_respects_server_flag(
+    coordinator: TronbytCoordinator,
+):
+    """Running a newer version than cached must not falsely show update available."""
+    coordinator.data[0]["firmware"]["installed_version"] = "v1.8.0"
+    coordinator.data[0]["firmware"]["latest_version"] = "v1.7.5"
+    coordinator.data[0]["firmware"]["update_available"] = False
+
+    entity = update_mod.TronbytFirmwareUpdateEntity(coordinator, "dev1")
+    assert entity.version_is_newer("v1.7.5", "v1.8.0") is False
+
+
+@pytest.mark.asyncio
+async def test_firmware_update_entity_install_and_release_notes(
+    coordinator: TronbytCoordinator,
+):
+    """Update entity delegates install (with force on non-upgrade) and release notes."""
+    entity = update_mod.TronbytFirmwareUpdateEntity(coordinator, "dev1")
+    coordinator.async_trigger_ota = AsyncMock()
+    coordinator.async_get_firmware_release_notes = AsyncMock(
+        return_value={"version": "v1.7.5", "body": "## Changes\n- Fix OTA"}
+    )
+
+    notes = await entity.async_release_notes()
+    assert notes == "## Changes\n- Fix OTA"
+    coordinator.async_get_firmware_release_notes.assert_awaited_once_with(
+        "dev1", "v1.7.5"
+    )
+
+    # Default install button (version=None) -> upgrade-only (force=False)
+    await entity.async_install(None, False)
+    coordinator.async_trigger_ota.assert_awaited_once_with(
+        "dev1", version=None, force=False
+    )
+
+    # Explicit latest upgrade -> force=False
+    coordinator.async_trigger_ota.reset_mock()
+    await entity.async_install("v1.7.5", False)
+    coordinator.async_trigger_ota.assert_awaited_once_with(
+        "dev1", version="v1.7.5", force=False
+    )
+
+    # Explicit downgrade / reinstall -> force=True
+    coordinator.async_trigger_ota.reset_mock()
+    await entity.async_install("v1.7.3", False)
+    coordinator.async_trigger_ota.assert_awaited_once_with(
+        "dev1", version="v1.7.3", force=True
+    )
+
+    coordinator.async_trigger_ota.reset_mock()
+    await entity.async_install("v1.7.4", False)
+    coordinator.async_trigger_ota.assert_awaited_once_with(
+        "dev1", version="v1.7.4", force=True
+    )
+
+
+@pytest.mark.asyncio
+async def test_update_platform_setup_skips_non_firmware_devices(
+    hass, coordinator: TronbytCoordinator
+):
+    """Only devices with server-provided firmware status should get Update entities."""
+    coordinator.data.append({"id": "dev2", "name": "Other", "firmware": None})
+    hass.data.setdefault(DOMAIN, {})[DATA_COORDINATOR] = coordinator
+
+    added: list[Any] = []
+    await update_mod.async_setup_entry(hass, None, added.extend)
+
+    assert len(added) == 1
+    assert added[0].unique_id == "tronbyt-firmware-dev1"
