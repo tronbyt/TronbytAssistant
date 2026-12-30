@@ -58,6 +58,7 @@ PLATFORMS: list[Platform] = [
     Platform.SELECT,
     Platform.BUTTON,
     Platform.TEXT,
+    Platform.UPDATE,
 ]
 
 DATA_CONFIG = "config"
@@ -560,6 +561,61 @@ class TronbytCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
                 error = await response.text()
                 raise HomeAssistantError(f"Failed to reboot device {deviceid}: {error}")
 
+    async def async_trigger_ota(
+        self,
+        deviceid: str,
+        version: str | None = None,
+        force: bool = False,
+    ) -> None:
+        session = async_get_clientsession(self.hass, verify_ssl=self._verify_ssl)
+        url = f"{self._base_url}/v0/devices/{deviceid}/ota"
+        headers = self._get_api_headers("application/json")
+        payload: dict[str, Any] = {}
+        if version:
+            payload["version"] = version
+        if force:
+            payload["force"] = True
+        async with session.post(url, headers=headers, json=payload) as response:
+            if response.status == 403:
+                raise HomeAssistantError(
+                    "OTA firmware updates require a User API key. "
+                    "Please update your API key in the TronbytAssistant integration options."
+                )
+            if response.status not in (200, 202):
+                error = await response.text()
+                raise HomeAssistantError(
+                    f"Failed to trigger OTA update for {deviceid}: {error}"
+                )
+
+        await self.async_request_refresh()
+
+    async def async_get_firmware_release_notes(
+        self, deviceid: str, version: str | None = None
+    ) -> dict[str, Any] | None:
+        session = async_get_clientsession(self.hass, verify_ssl=self._verify_ssl)
+        url = f"{self._base_url}/v0/devices/{deviceid}/firmware/release_notes"
+        headers = self._get_api_headers()
+        params = {"version": version} if version else None
+        try:
+            async with session.get(url, headers=headers, params=params) as response:
+                if response.status == 404:
+                    return None
+                if response.status != 200:
+                    error = await response.text()
+                    _LOGGER.warning(
+                        "Failed to fetch firmware release notes for %s (%s): %s",
+                        deviceid,
+                        response.status,
+                        error,
+                    )
+                    return None
+                return await response.json()
+        except aiohttp.ClientError as err:
+            _LOGGER.warning(
+                "Error fetching firmware release notes for %s: %s", deviceid, err
+            )
+            return None
+
     async def async_update_firmware_settings(
         self, deviceid: str, payload: dict[str, Any]
     ) -> None:
@@ -652,6 +708,24 @@ class TronbytCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
         night = payload.get("nightMode") or {}
         dim = payload.get("dimMode") or {}
         info = payload.get("info") or {}
+        firmware_raw = payload.get("firmware")
+        firmware = (
+            {
+                "ota_supported": bool(firmware_raw.get("otaSupported", False)),
+                "installed_version": firmware_raw.get("installedVersion") or None,
+                "latest_version": firmware_raw.get("latestVersion") or None,
+                "update_available": bool(firmware_raw.get("updateAvailable", False)),
+                "latest_beta_version": firmware_raw.get("latestBetaVersion") or None,
+                "beta_update_available": bool(
+                    firmware_raw.get("betaUpdateAvailable", False)
+                ),
+                "beta_release_url": firmware_raw.get("betaReleaseUrl") or None,
+                "pending_update": bool(firmware_raw.get("pendingUpdate", False)),
+                "release_url": firmware_raw.get("releaseUrl") or None,
+            }
+            if isinstance(firmware_raw, Mapping)
+            else None
+        )
 
         return {
             "id": payload.get("id"),
@@ -692,6 +766,7 @@ class TronbytCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
                 "sntp_server": info.get("sntpServer"),
                 "syslog_addr": info.get("syslogAddr"),
             },
+            "firmware": firmware,
             "installations": installations if installations is not None else [],
         }
 

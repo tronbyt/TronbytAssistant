@@ -45,9 +45,18 @@ class MockSession:
     """Minimal aiohttp-like session for tests."""
 
     def __init__(self) -> None:
-        self._queue: dict[str, list[MockResponse]] = {"get": [], "patch": []}
-        self.get_calls: list[tuple[str, dict[str, Any] | None]] = []
+        self._queue: dict[str, list[MockResponse]] = {
+            "get": [],
+            "patch": [],
+            "post": [],
+        }
+        self.get_calls: list[
+            tuple[str, dict[str, Any] | None, dict[str, Any] | None]
+        ] = []
         self.patch_calls: list[
+            tuple[str, dict[str, Any] | None, dict[str, Any] | None]
+        ] = []
+        self.post_calls: list[
             tuple[str, dict[str, Any] | None, dict[str, Any] | None]
         ] = []
 
@@ -55,9 +64,12 @@ class MockSession:
         self._queue[method].append(response)
 
     def get(
-        self, url: str, headers: dict[str, Any] | None = None
+        self,
+        url: str,
+        headers: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
     ) -> MockRequestContext:
-        self.get_calls.append((url, headers))
+        self.get_calls.append((url, headers, params))
         if not self._queue["get"]:
             raise AssertionError(f"Unexpected GET: {url}")
         return MockRequestContext(self._queue["get"].pop(0))
@@ -72,6 +84,17 @@ class MockSession:
         if not self._queue["patch"]:
             raise AssertionError(f"Unexpected PATCH: {url}")
         return MockRequestContext(self._queue["patch"].pop(0))
+
+    def post(
+        self,
+        url: str,
+        headers: dict[str, Any] | None = None,
+        json: dict[str, Any] | None = None,
+    ) -> MockRequestContext:
+        self.post_calls.append((url, headers, json))
+        if not self._queue["post"]:
+            raise AssertionError(f"Unexpected POST: {url}")
+        return MockRequestContext(self._queue["post"].pop(0))
 
 
 def _coordinator(hass: HomeAssistant) -> TronbytCoordinator:
@@ -394,3 +417,160 @@ async def test_async_patch_device_error_propagates(hass: HomeAssistant):
     with patch.object(tronbyt_init, "async_get_clientsession", return_value=session):
         with pytest.raises(HomeAssistantError):
             await coordinator.async_patch_device("dev1", {"brightness": 90})
+
+
+@pytest.mark.asyncio
+async def test_coordinator_normalizes_firmware_status(hass: HomeAssistant):
+    """Coordinator should normalize server-computed firmware status when present."""
+    session = MockSession()
+    session.queue_response(
+        "get",
+        MockResponse(
+            200,
+            {
+                "devices": [
+                    {
+                        "id": "dev1",
+                        "displayName": "Living Room",
+                        "info": {"firmwareVersion": "1.7.4", "firmwareType": "ESP32"},
+                        "firmware": {
+                            "otaSupported": True,
+                            "installedVersion": "v1.7.4",
+                            "latestVersion": "v1.7.5",
+                            "updateAvailable": True,
+                            "latestBetaVersion": "v1.8.0-beta.1",
+                            "betaUpdateAvailable": True,
+                            "betaReleaseUrl": "https://github.com/tronbyt/firmware-esp32/releases/tag/v1.8.0-beta.1",
+                            "pendingUpdate": False,
+                            "releaseUrl": "https://github.com/tronbyt/firmware-esp32/releases/tag/v1.7.5",
+                        },
+                    },
+                    {
+                        "id": "dev2",
+                        "displayName": "Other",
+                    },
+                ]
+            },
+        ),
+    )
+
+    coordinator = _coordinator(hass)
+    coordinator._async_fetch_installations = AsyncMock(return_value=[])
+
+    with patch.object(tronbyt_init, "async_get_clientsession", return_value=session):
+        data = await coordinator._async_update_data()
+
+    assert data[0]["firmware"] == {
+        "ota_supported": True,
+        "installed_version": "v1.7.4",
+        "latest_version": "v1.7.5",
+        "update_available": True,
+        "latest_beta_version": "v1.8.0-beta.1",
+        "beta_update_available": True,
+        "beta_release_url": "https://github.com/tronbyt/firmware-esp32/releases/tag/v1.8.0-beta.1",
+        "pending_update": False,
+        "release_url": "https://github.com/tronbyt/firmware-esp32/releases/tag/v1.7.5",
+    }
+    assert data[1]["firmware"] is None
+
+
+@pytest.mark.asyncio
+async def test_async_trigger_ota_success_and_force(hass: HomeAssistant):
+    """OTA trigger should POST JSON to /v0/devices/{id}/ota and refresh coordinator."""
+    session = MockSession()
+    session.queue_response("post", MockResponse(202, {"status": "queued"}))
+    session.queue_response("post", MockResponse(202, {"status": "queued"}))
+
+    coordinator = _coordinator(hass)
+    coordinator.async_request_refresh = AsyncMock()
+
+    with patch.object(tronbyt_init, "async_get_clientsession", return_value=session):
+        await coordinator.async_trigger_ota("dev1")
+        await coordinator.async_trigger_ota("dev1", version="v1.7.3", force=True)
+
+    assert session.post_calls[0][0] == "https://api.example/v0/devices/dev1/ota"
+    assert session.post_calls[0][1]["Authorization"] == "Bearer token"
+    assert session.post_calls[0][1]["Content-Type"] == "application/json"
+    assert session.post_calls[0][2] == {}
+
+    assert session.post_calls[1][2] == {"version": "v1.7.3", "force": True}
+    assert coordinator.async_request_refresh.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_async_trigger_ota_error_raises(hass: HomeAssistant):
+    """Non-200/202 OTA responses should raise HomeAssistantError."""
+    session = MockSession()
+    session.queue_response("post", MockResponse(409, {"error": "already pending"}))
+
+    coordinator = _coordinator(hass)
+    coordinator.async_request_refresh = AsyncMock()
+
+    with (
+        patch.object(tronbyt_init, "async_get_clientsession", return_value=session),
+        pytest.raises(HomeAssistantError),
+    ):
+        await coordinator.async_trigger_ota("dev1")
+
+    coordinator.async_request_refresh.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_async_trigger_ota_403_explains_user_api_key(hass: HomeAssistant):
+    """403 Forbidden on OTA should guide the user to configure a User API key."""
+    session = MockSession()
+    session.queue_response(
+        "post", MockResponse(403, {"error": "Forbidden: user API key required"})
+    )
+
+    coordinator = _coordinator(hass)
+    coordinator.async_request_refresh = AsyncMock()
+
+    with (
+        patch.object(tronbyt_init, "async_get_clientsession", return_value=session),
+        pytest.raises(HomeAssistantError, match="User API key.*integration options"),
+    ):
+        await coordinator.async_trigger_ota("dev1")
+
+    coordinator.async_request_refresh.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_async_get_firmware_release_notes(hass: HomeAssistant):
+    """Release notes helper returns parsed JSON on 200 and None on 404 or error."""
+    session = MockSession()
+    session.queue_response(
+        "get",
+        MockResponse(
+            200,
+            {
+                "version": "v1.7.5",
+                "name": "v1.7.5",
+                "body": "Changelog",
+                "url": "https://github.com/tronbyt/firmware-esp32/releases/tag/v1.7.5",
+            },
+        ),
+    )
+    session.queue_response("get", MockResponse(404, {"error": "not cached"}))
+    session.queue_response("get", MockResponse(500, {"error": "boom"}))
+
+    coordinator = _coordinator(hass)
+
+    with patch.object(tronbyt_init, "async_get_clientsession", return_value=session):
+        notes = await coordinator.async_get_firmware_release_notes("dev1", "v1.7.5")
+        missing = await coordinator.async_get_firmware_release_notes("dev1", "v1.7.4")
+        errored = await coordinator.async_get_firmware_release_notes("dev1", "v1.7.3")
+
+    assert notes == {
+        "version": "v1.7.5",
+        "name": "v1.7.5",
+        "body": "Changelog",
+        "url": "https://github.com/tronbyt/firmware-esp32/releases/tag/v1.7.5",
+    }
+    assert (
+        session.get_calls[0][0]
+        == "https://api.example/v0/devices/dev1/firmware/release_notes"
+    )
+    assert session.get_calls[0][2] == {"version": "v1.7.5"}
+    assert missing is None
+    assert errored is None

@@ -107,6 +107,14 @@
       "swap_colors": {
         "name": "Swap Colors"
       }
+    },
+    "update": {
+      "firmware": {
+        "name": "Firmware"
+      },
+      "beta_firmware": {
+        "name": "Beta Firmware"
+      }
     }
   }
 }
