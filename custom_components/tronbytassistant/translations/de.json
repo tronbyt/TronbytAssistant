@@ -2,18 +2,168 @@
   "config": {
     "step": {
       "user": {
+        "title": "Mit Tronbyt verbinden",
+        "description": "Gib deine Tronbyt-Server-URL und deinen Benutzer-API-Schlüssel ein.",
         "data": {
           "apiurl": "Server-URL",
           "token": "Benutzer-API-Schlüssel",
           "verify_ssl": "SSL-Zertifikat überprüfen"
+        },
+        "data_description": {
+          "apiurl": "Vollständige Basis-URL inklusive http:// oder https:// (z. B. https://tronbyt.local).",
+          "token": "Benutzer-API-Schlüssel aus den Kontoeinstellungen deines Tronbyt-Servers (erforderlich für OTA-Firmware-Updates).",
+          "verify_ssl": "Nur deaktivieren, wenn dein Server ein selbstsigniertes Zertifikat verwendet."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Tronbyt erneut authentifizieren",
+        "description": "Dein API-Schlüssel für {api_url} ist nicht mehr gültig. Gib einen neuen Benutzer-API-Schlüssel ein.",
+        "data": {
+          "token": "Benutzer-API-Schlüssel"
+        }
+      },
+      "reconfigure": {
+        "title": "Tronbyt neu konfigurieren",
+        "description": "Aktualisiere die Verbindungsdaten deines Tronbyt-Servers.",
+        "data": {
+          "apiurl": "Server-URL",
+          "token": "Benutzer-API-Schlüssel",
+          "verify_ssl": "SSL-Zertifikat überprüfen"
+        },
+        "data_description": {
+          "apiurl": "Vollständige Basis-URL inklusive http:// oder https://.",
+          "token": "Benutzer-API-Schlüssel aus den Kontoeinstellungen deines Tronbyt-Servers.",
+          "verify_ssl": "Nur deaktivieren, wenn dein Server ein selbstsigniertes Zertifikat verwendet."
         }
       }
     },
     "error": {
-      "invalid_url": "Ungültige URL",
+      "invalid_url": "Ungültige URL (muss mit http:// oder https:// beginnen, ohne Zugangsdaten oder Abfrageparameter)",
       "invalid_api_key": "Ungültiger API-Schlüssel",
       "cannot_connect": "Verbindung fehlgeschlagen",
-      "no_devices_found": "Keine Geräte im Netzwerk gefunden"
+      "no_devices_found": "Keine Geräte auf dem Server gefunden"
+    },
+    "abort": {
+      "already_configured": "TronbytAssistant ist bereits konfiguriert.",
+      "invalid_import": "Ungültige YAML-Konfiguration für TronbytAssistant.",
+      "invalid_api_key": "Ungültiger API-Schlüssel.",
+      "cannot_connect": "Verbindung zum Tronbyt-Server fehlgeschlagen.",
+      "no_devices_found": "Keine Geräte auf dem Tronbyt-Server gefunden.",
+      "reauth_successful": "Erneute Authentifizierung erfolgreich.",
+      "reconfigure_successful": "Neukonfiguration erfolgreich."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Tronbyt konfigurieren",
+        "description": "Aktualisiere Server-URL, Benutzer-API-Schlüssel oder SSL-Überprüfung.",
+        "data": {
+          "apiurl": "Server-URL",
+          "token": "Benutzer-API-Schlüssel",
+          "verify_ssl": "SSL-Zertifikat überprüfen"
+        },
+        "data_description": {
+          "apiurl": "Vollständige Basis-URL inklusive http:// oder https://.",
+          "token": "Benutzer-API-Schlüssel aus den Kontoeinstellungen deines Tronbyt-Servers.",
+          "verify_ssl": "Nur deaktivieren, wenn dein Server ein selbstsigniertes Zertifikat verwendet."
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "Ungültige URL (muss mit http:// oder https:// beginnen, ohne Zugangsdaten oder Abfrageparameter)",
+      "invalid_api_key": "Ungültiger API-Schlüssel",
+      "cannot_connect": "Verbindung fehlgeschlagen",
+      "no_devices_found": "Keine Geräte auf dem Server gefunden"
+    }
+  },
+  "exceptions": {
+    "invalid_url": {
+      "message": "Die Tronbyt-Basis-URL muss mit http:// oder https:// beginnen und einen gültigen Host enthalten."
+    },
+    "invalid_api_key": {
+      "message": "Ungültiger Tronbyt-API-Schlüssel."
+    },
+    "cannot_connect": {
+      "message": "Kommunikation mit dem Tronbyt-Server fehlgeschlagen: {error}"
+    },
+    "no_devices_found": {
+      "message": "Der Server hat keine Tronbyt-Geräte zurückgegeben."
+    },
+    "reboot_failed": {
+      "message": "Neustart von Gerät {device_id} fehlgeschlagen: {error}"
+    },
+    "ota_requires_user_api_key": {
+      "message": "OTA-Firmware-Updates erfordern einen Benutzer-API-Schlüssel. Bitte aktualisiere deinen API-Schlüssel in der TronbytAssistant-Konfiguration."
+    },
+    "ota_failed": {
+      "message": "OTA-Update für {device_id} konnte nicht gestartet werden: {error}"
+    },
+    "firmware_settings_failed": {
+      "message": "Firmware-Einstellungen für {device_id} konnten nicht aktualisiert werden: {error}"
+    },
+    "device_update_failed": {
+      "message": "Gerät {device_id} konnte nicht aktualisiert werden: {error}"
+    },
+    "installation_update_failed": {
+      "message": "Installation {installation_id} konnte nicht aktualisiert werden: {error}"
+    },
+    "no_beta_firmware_available": {
+      "message": "Derzeit ist kein Beta-Firmware-Update verfügbar."
+    },
+    "invalid_select_option": {
+      "message": "Ungültige Option: {option}."
+    },
+    "no_devices_loaded": {
+      "message": "Es sind keine Tronbyt-Geräte geladen. Lade die Integration neu."
+    },
+    "device_not_registered": {
+      "message": "Gerät {device_id} ist nicht in Home Assistant registriert."
+    },
+    "device_not_managed": {
+      "message": "Gerät {device_id} wird nicht von TronbytAssistant verwaltet."
+    },
+    "device_not_available": {
+      "message": "Tronbyt-Gerät {device} ist nicht verfügbar (registrierte Kennungen: {identifiers})."
+    },
+    "unknown_device_name": {
+      "message": "{name} ist kein bekanntes Tronbyt-Gerät."
+    },
+    "no_device_selected": {
+      "message": "Mindestens ein Tronbyt-Gerät muss ausgewählt werden."
+    },
+    "invalid_content_id": {
+      "message": "Die Content-ID darf nur ASCII-Buchstaben und Ziffern enthalten (A-Z, a-z, 0-9)."
+    },
+    "invalid_coalesce_id": {
+      "message": "Die Coalesce-ID darf maximal 64 Zeichen lang sein und nur Buchstaben, Ziffern, Unterstriche oder Bindestriche enthalten."
+    },
+    "invalid_color_name": {
+      "message": "{field} enthält einen unbekannten Farbnamen (erhalten: {value})."
+    },
+    "invalid_color_rgb_length": {
+      "message": "{field} muss drei RGB-Werte enthalten (erhalten: {value})."
+    },
+    "invalid_color_rgb_values": {
+      "message": "{field} muss numerische RGB-Werte enthalten."
+    },
+    "invalid_color_rgb_range": {
+      "message": "{field}-RGB-Werte müssen zwischen 0 und 255 liegen (erhalten: {value})."
+    },
+    "invalid_color_type": {
+      "message": "{field} muss als Hex-Wert oder Farbname angegeben werden."
+    },
+    "invalid_arguments": {
+      "message": "Argumente müssen als key=value-Paare angegeben werden."
+    },
+    "unsupported_content_type": {
+      "message": "Nicht unterstützter Inhaltstyp: {content_type}."
+    },
+    "missing_content": {
+      "message": "Inhalt muss angegeben werden."
+    },
+    "service_request_failed": {
+      "message": "Der Tronbyt-Server hat die Anfrage abgelehnt: {error}"
     }
   },
   "entity": {

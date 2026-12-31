@@ -1,30 +1,28 @@
+"""Switch entities for Tronbyt night mode, installations, and firmware flags."""
+
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-import logging
-from typing import Any, Callable, Optional
+from typing import Any
 
-from homeassistant.components.switch import SwitchEntity
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
+from homeassistant.const import EntityCategory
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from homeassistant.helpers.entity import EntityCategory
 
-from .const import DATA_COORDINATOR, DOMAIN
-from .device import build_device_info
+from .coordinator import TronbytConfigEntry, TronbytCoordinator
+from .entity import TronbytEntity
 
-_LOGGER = logging.getLogger(__name__)
+PARALLEL_UPDATES = 0
 
 
-@dataclass(frozen=True)
-class TronbytSwitchDescription:
-    key: str
-    translation_key: str | None
-    icon: str | None
+@dataclass(frozen=True, kw_only=True)
+class TronbytSwitchDescription(SwitchEntityDescription):
+    """Describe a Tronbyt boolean firmware configuration switch."""
+
     value_fn: Callable[[dict[str, Any]], bool | None]
     patch_key: str
-    entity_registry_enabled_default: bool = True
     entity_category: EntityCategory | None = EntityCategory.CONFIG
 
 
@@ -32,7 +30,6 @@ SWITCH_DESCRIPTIONS: tuple[TronbytSwitchDescription, ...] = (
     TronbytSwitchDescription(
         key="skip_display_version",
         translation_key="skip_display_version",
-        icon="mdi:counter",
         value_fn=lambda device: (device.get("info") or {}).get("skip_display_version"),
         patch_key="skipDisplayVersion",
         entity_registry_enabled_default=False,
@@ -40,7 +37,6 @@ SWITCH_DESCRIPTIONS: tuple[TronbytSwitchDescription, ...] = (
     TronbytSwitchDescription(
         key="ap_mode",
         translation_key="ap_mode",
-        icon="mdi:access-point",
         value_fn=lambda device: (device.get("info") or {}).get("ap_mode"),
         patch_key="apMode",
         entity_registry_enabled_default=False,
@@ -48,7 +44,6 @@ SWITCH_DESCRIPTIONS: tuple[TronbytSwitchDescription, ...] = (
     TronbytSwitchDescription(
         key="prefer_ipv6",
         translation_key="prefer_ipv6",
-        icon="mdi:ip-network",
         value_fn=lambda device: (device.get("info") or {}).get("prefer_ipv6"),
         patch_key="preferIPv6",
         entity_registry_enabled_default=False,
@@ -56,7 +51,6 @@ SWITCH_DESCRIPTIONS: tuple[TronbytSwitchDescription, ...] = (
     TronbytSwitchDescription(
         key="swap_colors",
         translation_key="swap_colors",
-        icon="mdi:palette-swatch",
         value_fn=lambda device: (device.get("info") or {}).get("swap_colors"),
         patch_key="swapColors",
         entity_registry_enabled_default=False,
@@ -66,121 +60,119 @@ SWITCH_DESCRIPTIONS: tuple[TronbytSwitchDescription, ...] = (
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: TronbytConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    coordinator = hass.data.get(DOMAIN, {}).get(DATA_COORDINATOR)
-    if coordinator is None or not coordinator.data:
-        _LOGGER.debug("No Tronbyt devices available; skipping switch setup.")
-        return
+    """Set up Tronbyt switch entities with dynamic device & installation discovery."""
+    coordinator = entry.runtime_data
+    known_devices: set[str] = set()
+    known_installs: set[tuple[str, str]] = set()
 
-    entities: list[SwitchEntity] = []
-    for device in coordinator.data:
-        device_id = device.get("id")
-        if not device_id:
-            continue
-        entities.append(TronbytNightModeSwitch(coordinator, device_id))
+    @callback
+    def _async_add_new_entities() -> None:
+        if not coordinator.data:
+            return
+        new_entities: list[SwitchEntity] = []
+        for device_id, device in coordinator.data.items():
+            if device_id not in known_devices:
+                known_devices.add(device_id)
+                new_entities.append(TronbytNightModeSwitch(coordinator, device_id))
+                for description in SWITCH_DESCRIPTIONS:
+                    new_entities.append(
+                        TronbytFirmwareSwitch(coordinator, device_id, description)
+                    )
 
-        for description in SWITCH_DESCRIPTIONS:
-            entities.append(TronbytFirmwareSwitch(coordinator, device_id, description))
+            for install in device.get("installations") or []:
+                install_id = install.get("id")
+                if not install_id:
+                    continue
+                key = (device_id, str(install_id))
+                if key in known_installs:
+                    continue
+                known_installs.add(key)
+                new_entities.append(
+                    TronbytInstallationSwitch(coordinator, device_id, str(install_id))
+                )
 
-        for install in device.get("installations") or []:
-            install_id = install.get("id")
-            if not install_id:
-                continue
-            entities.append(
-                TronbytInstallationSwitch(coordinator, device_id, install_id)
-            )
+        if new_entities:
+            async_add_entities(new_entities)
 
-    if entities:
-        async_add_entities(entities)
+    _async_add_new_entities()
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_new_entities))
 
 
-class TronbytNightModeSwitch(CoordinatorEntity, SwitchEntity):
+class TronbytNightModeSwitch(TronbytEntity, SwitchEntity):
     """Expose the Tronbyt night mode flag as a switch."""
 
-    _attr_has_entity_name = True
-    _attr_icon = "mdi:brightness-auto"
     _attr_entity_category = EntityCategory.CONFIG
     _attr_translation_key = "night_mode_switch"
 
-    def __init__(self, coordinator, device_id: str) -> None:
-        super().__init__(coordinator)
-        self._deviceid = device_id
+    def __init__(self, coordinator: TronbytCoordinator, device_id: str) -> None:
+        super().__init__(coordinator, device_id)
         self._attr_unique_id = f"tronbytnightmode-{device_id}"
-
-    def _device(self) -> Optional[dict[str, Any]]:
-        for device in self.coordinator.data or []:
-            if device.get("id") == self._deviceid:
-                return device
-        return None
-
-    @property
-    def available(self) -> bool:
-        return self._device() is not None
 
     @property
     def is_on(self) -> bool | None:
+        """Return whether night mode is currently enabled."""
         device = self._device()
         if not device:
             return None
         night = device.get("night_mode") or {}
         if night.get("enabled") is not None:
-            return night.get("enabled")
-        return device.get("auto_dim")
-
-    @property
-    def device_info(self) -> dict[str, Any]:
-        return build_device_info(self._device(), self._deviceid)
+            return bool(night.get("enabled"))
+        auto_dim = device.get("auto_dim")
+        return bool(auto_dim) if auto_dim is not None else None
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        await self._async_set_night_mode(True)
+        """Enable night mode."""
+        await self.coordinator.async_patch_device(
+            self._device_id,
+            {"nightModeEnabled": True},
+        )
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        await self._async_set_night_mode(False)
-
-    async def _async_set_night_mode(self, enabled: bool) -> None:
+        """Disable night mode."""
         await self.coordinator.async_patch_device(
-            self._deviceid,
-            {"nightModeEnabled": enabled},
+            self._device_id,
+            {"nightModeEnabled": False},
         )
 
 
-class TronbytInstallationSwitch(CoordinatorEntity, SwitchEntity):
-    """Switch to toggle an individual installation."""
+class TronbytInstallationSwitch(TronbytEntity, SwitchEntity):
+    """Switch to toggle an individual app installation."""
 
-    _attr_has_entity_name = True
     _attr_entity_category = EntityCategory.CONFIG
     _attr_entity_registry_enabled_default = False
     _attr_translation_key = "installation_switch"
 
-    def __init__(self, coordinator, device_id: str, installation_id: str) -> None:
-        super().__init__(coordinator)
-        self._deviceid = device_id
-        self._installid = installation_id
+    def __init__(
+        self,
+        coordinator: TronbytCoordinator,
+        device_id: str,
+        installation_id: str,
+    ) -> None:
+        super().__init__(coordinator, device_id)
+        self._install_id = installation_id
         self._attr_unique_id = f"tronbytinstall-{device_id}-{installation_id}"
+        self._attr_translation_placeholders = {"label": self._display_label()}
 
-    def _device(self) -> Optional[dict[str, Any]]:
-        for device in self.coordinator.data or []:
-            if device.get("id") == self._deviceid:
-                return device
-        return None
-
-    def _installation(self) -> Optional[dict[str, Any]]:
+    def _installation(self) -> dict[str, Any] | None:
         device = self._device()
         if not device:
             return None
         for install in device.get("installations") or []:
-            if install.get("id") == self._installid:
+            if isinstance(install, dict) and install.get("id") == self._install_id:
                 return install
         return None
 
     @property
     def available(self) -> bool:
-        return self._installation() is not None
+        """Return True if the coordinator succeeded and the installation exists."""
+        return super().available and self._installation() is not None
 
     @property
     def is_on(self) -> bool | None:
+        """Return whether this installation is enabled."""
         install = self._installation()
         if not install:
             return None
@@ -191,89 +183,72 @@ class TronbytInstallationSwitch(CoordinatorEntity, SwitchEntity):
         if install:
             label = (install.get("appID") or "").strip()
             if label:
-                return f"{label}-{self._installid}"
-        return str(self._installid)
+                return f"{label}-{self._install_id}"
+        return self._install_id
 
-    @property
-    def translation_placeholders(self) -> dict[str, str]:
-        return {"label": self._display_label()}
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        self._attr_translation_placeholders = {"label": self._display_label()}
+        super()._handle_coordinator_update()
 
     @property
     def name(self) -> str | None:
+        """Fall back to a readable name when entity is instantiated outside HA platform."""
         if getattr(self, "platform_data", None) is None:
             return f"Enable {self._display_label()}"
-        return super().name
+        result = super().name
+        return str(result) if isinstance(result, str) else None
 
     async def async_turn_on(self, **kwargs: Any) -> None:
+        """Enable this installation."""
         await self.coordinator.async_patch_installation(
-            self._deviceid,
-            self._installid,
+            self._device_id,
+            self._install_id,
             {"enabled": True},
         )
 
     async def async_turn_off(self, **kwargs: Any) -> None:
+        """Disable this installation."""
         await self.coordinator.async_patch_installation(
-            self._deviceid,
-            self._installid,
+            self._device_id,
+            self._install_id,
             {"enabled": False},
         )
 
-    @property
-    def device_info(self) -> dict[str, Any]:
-        return build_device_info(self._device(), self._deviceid)
 
+class TronbytFirmwareSwitch(TronbytEntity, SwitchEntity):
+    """Switch for Tronbyt boolean firmware settings."""
 
-class TronbytFirmwareSwitch(CoordinatorEntity, SwitchEntity):
-    """Switch for Tronbyt firmware settings."""
-
-    _attr_has_entity_name = True
+    entity_description: TronbytSwitchDescription
 
     def __init__(
         self,
-        coordinator,
+        coordinator: TronbytCoordinator,
         device_id: str,
         description: TronbytSwitchDescription,
     ) -> None:
-        super().__init__(coordinator)
-        self._description = description
-        self._deviceid = device_id
+        super().__init__(coordinator, device_id)
+        self.entity_description = description
         self._attr_unique_id = f"tronbyt-{description.key}-{device_id}"
-        self._attr_icon = description.icon
-        self._attr_translation_key = description.translation_key
-        self._attr_entity_registry_enabled_default = (
-            description.entity_registry_enabled_default
-        )
-        self._attr_entity_category = description.entity_category
-
-    def _device(self) -> dict[str, Any] | None:
-        for device in self.coordinator.data or []:
-            if device.get("id") == self._deviceid:
-                return device
-        return None
-
-    @property
-    def available(self) -> bool:
-        return self._device() is not None
 
     @property
     def is_on(self) -> bool | None:
+        """Return current boolean firmware setting."""
         device = self._device()
         if not device:
             return None
-        return self._description.value_fn(device)
-
-    @property
-    def device_info(self) -> dict[str, Any]:
-        return build_device_info(self._device(), self._deviceid)
+        return self.entity_description.value_fn(device)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
+        """Enable the firmware setting."""
         await self.coordinator.async_update_firmware_settings(
-            self._deviceid,
-            {self._description.patch_key: True},
+            self._device_id,
+            {self.entity_description.patch_key: True},
         )
 
     async def async_turn_off(self, **kwargs: Any) -> None:
+        """Disable the firmware setting."""
         await self.coordinator.async_update_firmware_settings(
-            self._deviceid,
-            {self._description.patch_key: False},
+            self._device_id,
+            {self.entity_description.patch_key: False},
         )

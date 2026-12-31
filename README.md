@@ -1,75 +1,131 @@
 # TronbytAssistant
 
-Display notifications from Home Assistant to Tronbyt devices using this integration.
+Display notifications and manage [Tronbyt](https://github.com/tronbyt/server) LED matrix displays directly from Home Assistant.
 
-# Installation
+## Prerequisites
 
-## HACS
-You can add this repository to HACS if you have it installed by adding this link to your custom repository (click the 3 dots at the top right):
-```txt
-https://github.com/tronbyt/TronbytAssistant
-```
-Then just search for TronbytAssistant and install the integration. You will have to restart HomeAssistant.
+- A running [Tronbyt Server](https://github.com/tronbyt/server) reachable from Home Assistant.
+- A **User API key** generated in your Tronbyt server account settings (a single User API key controls all devices on that server and is required for OTA firmware updates).
+- At least one Tronbyt display registered on the server.
 
-This is the recommended installation method since HACS will prompt you when an update is available.
+## Installation
 
-## Manual
-Copy the entirety of `custom_components/tronbytassistant` to your `/config/custom_components` folder. You can do this using ***Samba***.
+### Home Assistant Marketplace (Recommended)
+
+Starting with **Home Assistant 2026.11**, HACS is built directly into Home Assistant as **Settings → Marketplace**:
+
+1. Open **Settings → Marketplace**.
+2. Open the menu (three dots, top right) → **Custom repositories**, and add:
+   ```txt
+   https://github.com/tronbyt/TronbytAssistant
+   ```
+   with category **Integration**.
+3. Search for **TronbytAssistant**, install it, and restart Home Assistant.
+
+*(On Home Assistant versions prior to 2026.11, install the same custom repository URL via HACS.)*
+
+### Manual
+
+Copy the `custom_components/tronbytassistant` directory into your Home Assistant `/config/custom_components/` folder and restart Home Assistant.
 
 ## Configuration
+
 1. Navigate to **Settings → Devices & Services → Add Integration** and search for **TronbytAssistant**.
-2. Enter the full base URL of your Tronbyt server (include `http://` or `https://`, e.g. `https://tron.example.com`) and your user API key. The same key works for every device on that server.
-3. Confirm the flow. The integration will fetch `/v0/devices`, create entities for each device automatically, and update service selectors in Home Assistant.
+2. Enter:
+   - **Server URL**: Full base URL including `http://` or `https://` (for example, `https://tronbyt.local`).
+   - **User API key**: Your Tronbyt User API key.
+   - **Verify SSL certificate**: Keep enabled unless your server uses a self-signed certificate.
+3. Confirm the flow. The integration fetches `/v0/devices` and automatically creates devices and entities.
 
-# Features
+To update your server URL, API key, or SSL setting later, use **Reconfigure** or **Configure** on the integration card in **Settings → Devices & Services**. If your API key expires or is revoked, Home Assistant prompts you to re-authenticate automatically.
 
-## Entities
-- Brightness (`light`)
-- Update Interval (`number`)
-- Pinned App (`select`)
-- Night Mode (`switch`)
-- Night Mode Start (`time`)
-- Night Mode End (`time`)
-- Night Mode Brightness (`light`)
-- Night Mode App (`select`)
-- Dim Mode Start (`time`)
-- Dim Mode Brightness (`light`)
-- Enable App (`toggle`) for each app (disabled by default)
-- Firmware (`update`) — shows installed/available stable firmware version, release notes, and triggers OTA updates on supported devices
-- Beta Firmware (`update`, disabled by default) — tracks prerelease firmware versions per device
+## Data Updates
 
-## Services
-### TronbytAssistant: Push
-1. Select the radio button for *Built-in*.
-2. Use the *Content* dropdown to select from the built in notifications served by your Tronbyt backend.
-3. Select your device(s) and run the action.
+TronbytAssistant polls your Tronbyt server locally every **30 seconds** (`local_polling`). Changes triggered from Home Assistant (brightness, schedules, switches, pinned apps) update state immediately without waiting for the next poll. Newly added or removed displays and app installations are picked up automatically on subsequent polls.
 
-### TronbytAssistant: Text
-1. Select the radio buttom for *Text*
-2. In the *Content* box, enter the text you want displayed. You can also select from the avaialble fonts and colors as well as static text or scrolling.
-3. Select your device(s) and run the action. You should see your text on the screen.
-   
-### TronbytAssistant: Delete
-1. Enter the content ID of the app you published and device name.
-2. Select you device(s) and run the action. The app should now be removed from your rotation.
-3. If the app you tried to delete is not installed on the Tronbyt, you will see a list of apps that are available for deletion. Only apps that you have sent through Home Assistant will show up for deletion.
+## Features
 
-# Things to note
-## Passing arguments
-Passing arguments to your app can be helpful because it removes the need to hard code values. It also allows you to pass in templated values directly to your apps. The following example is taken from the Pixlet docs and is how you would use these varibles inside your app:
-```
-def main(config):
-    who = config.get("who")
-    print("Hello, %s" % who)
-```
-This example has a varible "who", which can be used as the **key=value** pair **who=me** which will pass the value **me** into your star app. Here is an example I use for the Movie Night app, which has two varibles **time** and **title** and uses HomeAssistant's template values:
-```
-  ... other service data here
-  arguments: >-
-    time={{ (now().strftime('%Y-%m-%d') + 'T' +
-    states('input_datetime.movie_night_time') + now().isoformat()[-6:]) 
-    }};title={{ states('input_text.movie_night_movie') }}
+### Entities
+
+Each Tronbyt device exposes the following entities:
+
+- **Brightness** (`light`) — Display brightness (`0–100%`) with last-brightness restoration.
+- **Night Mode Brightness** (`light`) — Brightness during night mode.
+- **Dim Mode Brightness** (`light`) — Brightness during dim mode.
+- **App Cycle Time** (`number`) — Rotation interval in seconds (`1–3600 s`).
+- **Night Mode** (`switch`) — Enable or disable night mode.
+- **Night Mode Start / End** (`time`) — Night mode schedule.
+- **Dim Mode Start** (`time`) — Dim mode start time.
+- **Night Mode App** (`select`) — App displayed during night mode.
+- **Pinned App** (`select`) — App pinned to the display.
+- **Restart** (`button`) — Reboot the device.
+- **Firmware** (`update`) — Shows installed and latest stable firmware versions, cached release notes, and triggers OTA updates on supported devices (requires `tronbyt/server` with firmware API support).
+- **Beta Firmware** (`update`, disabled by default) — Opt-in prerelease firmware channel.
+- **Enable `<App>`** (`switch`, disabled by default) — Toggle individual installed apps in the rotation.
+- **Device Firmware Settings** (disabled by default):
+  - `switch`: **Skip Display Version**, **AP Mode**, **Prefer IPv6**, **Swap Colors**
+  - `select`: **WiFi Power Save** (`Off`, `Minimum`, `Maximum`)
+  - `text`: **SSID**, **Image URL**, **Hostname**, **SNTP Server**, **Syslog Address**
+
+### Actions (Services)
+
+#### `tronbytassistant.push`
+Push a built-in notification or custom `.star` app to one or more Tronbyt displays.
+
+```yaml
+action: tronbytassistant.push
+data:
+  device_ids:
+    - <your_device_id>
+  content: coffee
+  publishtype: foreground
 ```
 
-# Troubleshooting
-The action should do a few checks when you run it and give feedback on what went wrong. If you need deeper details, check the logs on your Tronbyt server as well as Home Assistant's logs for HTTP errors.
+To pass arguments to a custom `.star` app, supply `key=value` pairs (as a list or semicolon-separated string):
+
+```yaml
+action: tronbytassistant.push
+data:
+  device_ids:
+    - <your_device_id>
+  contenttype: custom
+  customcontent: movie_night
+  arguments:
+    - "time={{ now().strftime('%Y-%m-%dT%H:%M') }}"
+    - "title={{ states('input_text.movie_night_movie') }}"
+```
+
+#### `tronbytassistant.text`
+Render custom text (regular, scrolling, or title + body) with optional font, colors, and emoji.
+
+```yaml
+action: tronbytassistant.text
+data:
+  device_ids:
+    - <your_device_id>
+  content: "Dinner is ready!"
+  titlecontent: "Kitchen"
+  color: "#FFFFFF"
+  background_color: "#1E3A8A"
+  publishtype: foreground
+```
+
+#### `tronbytassistant.delete`
+Delete a previously pushed installation (identified by its `contentid`) from the rotation on one or more devices.
+
+## Diagnostics & Troubleshooting
+
+- Download redacted diagnostics from **Settings → Devices & Services → TronbytAssistant → Download diagnostics** (API keys, MAC addresses, SSIDs, and internal URLs are automatically redacted).
+- If an OTA update fails with a `403` error, verify that you configured a **User API key** rather than a Device API key.
+- Check Home Assistant logs (`custom_components.tronbytassistant`) and your Tronbyt server logs for detailed HTTP errors.
+
+## Known Limitations
+
+- Firmware `update` entities require a Tronbyt server release that exposes the `/v0/devices` `firmware` object and `/v0/devices/{id}/ota` endpoint; on older servers, update entities are automatically omitted.
+- OTA triggers require a **User API key**; Device API keys cannot initiate firmware updates.
+
+## Removal
+
+1. Navigate to **Settings → Devices & Services → TronbytAssistant**.
+2. Click the three-dot menu on the entry and select **Delete**.
+3. If desired, remove the repository from **Settings → Marketplace** (or delete `/config/custom_components/tronbytassistant`) and restart Home Assistant.

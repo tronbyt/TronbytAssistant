@@ -1,0 +1,270 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Tronbyt",
+        "description": "Enter your Tronbyt server URL and User API key.",
+        "data": {
+          "apiurl": "Server URL",
+          "token": "User API key",
+          "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "apiurl": "Full base URL including http:// or https:// (for example, https://tronbyt.local).",
+          "token": "User API key from your Tronbyt server account settings (required for OTA firmware updates).",
+          "verify_ssl": "Disable only if your server uses a self-signed certificate."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate Tronbyt",
+        "description": "Your API key for {api_url} is no longer valid. Enter a new User API key.",
+        "data": {
+          "token": "User API key"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure Tronbyt",
+        "description": "Update your Tronbyt server connection details.",
+        "data": {
+          "apiurl": "Server URL",
+          "token": "User API key",
+          "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "apiurl": "Full base URL including http:// or https://.",
+          "token": "User API key from your Tronbyt server account settings.",
+          "verify_ssl": "Disable only if your server uses a self-signed certificate."
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "Invalid URL (must start with http:// or https:// without credentials or query parameters)",
+      "invalid_api_key": "Invalid API key",
+      "cannot_connect": "Failed to connect",
+      "no_devices_found": "No devices found on the server"
+    },
+    "abort": {
+      "already_configured": "TronbytAssistant is already configured.",
+      "invalid_import": "Invalid YAML configuration for TronbytAssistant.",
+      "invalid_api_key": "Invalid API key.",
+      "cannot_connect": "Failed to connect to the Tronbyt server.",
+      "no_devices_found": "No devices found on the Tronbyt server.",
+      "reauth_successful": "Re-authentication was successful.",
+      "reconfigure_successful": "Reconfiguration was successful."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Configure Tronbyt",
+        "description": "Update your Tronbyt server URL, User API key, or SSL verification setting.",
+        "data": {
+          "apiurl": "Server URL",
+          "token": "User API key",
+          "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "apiurl": "Full base URL including http:// or https://.",
+          "token": "User API key from your Tronbyt server account settings.",
+          "verify_ssl": "Disable only if your server uses a self-signed certificate."
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "Invalid URL (must start with http:// or https:// without credentials or query parameters)",
+      "invalid_api_key": "Invalid API key",
+      "cannot_connect": "Failed to connect",
+      "no_devices_found": "No devices found on the server"
+    }
+  },
+  "exceptions": {
+    "invalid_url": {
+      "message": "Tronbyt base URL must use http:// or https:// and include a valid host."
+    },
+    "invalid_api_key": {
+      "message": "Invalid Tronbyt API key."
+    },
+    "cannot_connect": {
+      "message": "Failed to communicate with Tronbyt server: {error}"
+    },
+    "no_devices_found": {
+      "message": "No Tronbyt devices were returned by the server."
+    },
+    "reboot_failed": {
+      "message": "Failed to reboot device {device_id}: {error}"
+    },
+    "ota_requires_user_api_key": {
+      "message": "OTA firmware updates require a User API key. Please update your API key in the TronbytAssistant integration configuration."
+    },
+    "ota_failed": {
+      "message": "Failed to trigger OTA update for {device_id}: {error}"
+    },
+    "firmware_settings_failed": {
+      "message": "Failed to update firmware settings for {device_id}: {error}"
+    },
+    "device_update_failed": {
+      "message": "Failed to update device {device_id}: {error}"
+    },
+    "installation_update_failed": {
+      "message": "Failed to update installation {installation_id}: {error}"
+    },
+    "no_beta_firmware_available": {
+      "message": "No beta firmware update is currently available."
+    },
+    "invalid_select_option": {
+      "message": "Invalid option: {option}."
+    },
+    "no_devices_loaded": {
+      "message": "No Tronbyt devices are loaded. Reload the integration."
+    },
+    "device_not_registered": {
+      "message": "Device {device_id} is not registered in Home Assistant."
+    },
+    "device_not_managed": {
+      "message": "Device {device_id} is not managed by TronbytAssistant."
+    },
+    "device_not_available": {
+      "message": "Tronbyt device {device} is not available (registered identifiers: {identifiers})."
+    },
+    "unknown_device_name": {
+      "message": "{name} is not a known Tronbyt device."
+    },
+    "no_device_selected": {
+      "message": "You must select at least one Tronbyt device."
+    },
+    "invalid_content_id": {
+      "message": "Content ID must contain only ASCII letters and numbers (A-Z, a-z, 0-9)."
+    },
+    "invalid_coalesce_id": {
+      "message": "Coalesce ID must be at most 64 characters and contain only letters, numbers, underscores, or dashes."
+    },
+    "invalid_color_name": {
+      "message": "{field} contains an unknown color name (received {value})."
+    },
+    "invalid_color_rgb_length": {
+      "message": "{field} must contain three RGB values (received {value})."
+    },
+    "invalid_color_rgb_values": {
+      "message": "{field} must contain numeric RGB values."
+    },
+    "invalid_color_rgb_range": {
+      "message": "{field} RGB values must be between 0 and 255 (received {value})."
+    },
+    "invalid_color_type": {
+      "message": "{field} must be provided as a hex or named color string."
+    },
+    "invalid_arguments": {
+      "message": "Arguments must be provided as key=value pairs."
+    },
+    "unsupported_content_type": {
+      "message": "Unsupported content type: {content_type}."
+    },
+    "missing_content": {
+      "message": "Content must be provided."
+    },
+    "service_request_failed": {
+      "message": "Tronbyt server rejected the request: {error}"
+    }
+  },
+  "entity": {
+    "button": {
+      "reboot_button": {
+        "name": "Restart"
+      }
+    },
+    "light": {
+      "brightness": {
+        "name": "Brightness"
+      },
+      "night_mode_brightness": {
+        "name": "Night Mode Brightness"
+      },
+      "dim_mode_brightness": {
+        "name": "Dim Mode Brightness"
+      }
+    },
+    "number": {
+      "app_cycle_time": {
+        "name": "App Cycle Time"
+      }
+    },
+    "time": {
+      "night_mode_start": {
+        "name": "Night Mode Start"
+      },
+      "night_mode_end": {
+        "name": "Night Mode End"
+      },
+      "dim_mode_start": {
+        "name": "Dim Mode Start"
+      }
+    },
+    "text": {
+      "ssid": {
+        "name": "SSID"
+      },
+      "image_url": {
+        "name": "Image URL"
+      },
+      "hostname": {
+        "name": "Hostname"
+      },
+      "sntp_server": {
+        "name": "SNTP Server"
+      },
+      "syslog_addr": {
+        "name": "Syslog Address"
+      }
+    },
+    "select": {
+      "night_mode_app": {
+        "name": "Night Mode App",
+        "state": {
+          "none": "None"
+        }
+      },
+      "pinned_app": {
+        "name": "Pinned App",
+        "state": {
+          "none": "None"
+        }
+      },
+      "wifi_power_save": {
+        "name": "WiFi Power Save",
+        "state": {
+          "off": "Off",
+          "min": "Minimum",
+          "max": "Maximum"
+        }
+      }
+    },
+    "switch": {
+      "night_mode_switch": {
+        "name": "Night Mode"
+      },
+      "installation_switch": {
+        "name": "Enable {label}"
+      },
+      "skip_display_version": {
+        "name": "Skip Display Version"
+      },
+      "ap_mode": {
+        "name": "AP Mode"
+      },
+      "prefer_ipv6": {
+        "name": "Prefer IPv6"
+      },
+      "swap_colors": {
+        "name": "Swap Colors"
+      }
+    },
+    "update": {
+      "firmware": {
+        "name": "Firmware"
+      },
+      "beta_firmware": {
+        "name": "Beta Firmware"
+      }
+    }
+  }
+}

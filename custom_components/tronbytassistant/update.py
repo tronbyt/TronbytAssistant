@@ -1,3 +1,5 @@
+"""Update entities for Tronbyt stable and beta device firmware."""
+
 from __future__ import annotations
 
 from typing import Any
@@ -7,49 +9,61 @@ from homeassistant.components.update import (
     UpdateEntity,
     UpdateEntityFeature,
 )
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DATA_COORDINATOR, DOMAIN
-from .device import build_device_info
+from .const import DOMAIN
+from .coordinator import TronbytConfigEntry, TronbytCoordinator
+from .entity import TronbytEntity
+
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: TronbytConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    coordinator = hass.data.get(DOMAIN, {}).get(DATA_COORDINATOR)
-    if coordinator is None or not coordinator.data:
-        return
+    """Set up Tronbyt firmware update entities with dynamic discovery."""
+    coordinator = entry.runtime_data
+    known_devices: set[str] = set()
 
-    entities: list[TronbytFirmwareUpdateEntity] = []
-    for device in coordinator.data:
-        device_id = device.get("id")
-        if device_id and device.get("firmware") is not None:
-            entities.append(
+    @callback
+    def _async_add_new_entities() -> None:
+        if not coordinator.data:
+            return
+        new_entities: list[TronbytFirmwareUpdateEntity] = []
+        for device_id, device in coordinator.data.items():
+            if device_id in known_devices or device.get("firmware") is None:
+                continue
+            known_devices.add(device_id)
+            new_entities.append(
                 TronbytFirmwareUpdateEntity(coordinator, device_id, beta=False)
             )
-            entities.append(
+            new_entities.append(
                 TronbytFirmwareUpdateEntity(coordinator, device_id, beta=True)
             )
+        if new_entities:
+            async_add_entities(new_entities)
 
-    if entities:
-        async_add_entities(entities)
+    _async_add_new_entities()
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_new_entities))
 
 
-class TronbytFirmwareUpdateEntity(CoordinatorEntity, UpdateEntity):
+class TronbytFirmwareUpdateEntity(TronbytEntity, UpdateEntity):
     """Update entity exposing firmware version, release info, and OTA trigger."""
 
-    _attr_has_entity_name = True
     _attr_device_class = UpdateDeviceClass.FIRMWARE
 
-    def __init__(self, coordinator, device_id: str, *, beta: bool = False) -> None:
-        super().__init__(coordinator)
-        self._deviceid = device_id
+    def __init__(
+        self,
+        coordinator: TronbytCoordinator,
+        device_id: str,
+        *,
+        beta: bool = False,
+    ) -> None:
+        super().__init__(coordinator, device_id)
         self._beta = beta
         if beta:
             self._attr_unique_id = f"tronbyt-firmware-beta-{device_id}"
@@ -60,12 +74,6 @@ class TronbytFirmwareUpdateEntity(CoordinatorEntity, UpdateEntity):
             self._attr_translation_key = "firmware"
             self._attr_entity_registry_enabled_default = True
 
-    def _device(self) -> dict[str, Any] | None:
-        for device in self.coordinator.data or []:
-            if device.get("id") == self._deviceid:
-                return device
-        return None
-
     def _firmware(self) -> dict[str, Any] | None:
         device = self._device()
         if device is None:
@@ -75,47 +83,51 @@ class TronbytFirmwareUpdateEntity(CoordinatorEntity, UpdateEntity):
 
     @property
     def available(self) -> bool:
-        return self._firmware() is not None
-
-    @property
-    def device_info(self) -> dict[str, Any]:
-        return build_device_info(self._device(), self._deviceid)
+        """Return True if coordinator succeeded and firmware metadata is present."""
+        return super().available and self._firmware() is not None
 
     @property
     def installed_version(self) -> str | None:
+        """Return currently installed firmware version."""
         fw = self._firmware()
         if fw and fw.get("installed_version"):
-            return fw["installed_version"]
+            return str(fw["installed_version"])
         device = self._device()
         if device is None:
             return None
-        return (device.get("info") or {}).get("firmware_version")
+        version = (device.get("info") or {}).get("firmware_version")
+        return str(version) if version else None
 
     @property
     def latest_version(self) -> str | None:
+        """Return latest available firmware version for this channel."""
         fw = self._firmware()
         if not fw:
             return None
         if self._beta:
-            return fw.get("latest_beta_version") or self.installed_version
-        return fw.get("latest_version")
+            latest_beta = fw.get("latest_beta_version")
+            return str(latest_beta) if latest_beta else self.installed_version
+        latest = fw.get("latest_version")
+        return str(latest) if latest else None
 
     @property
     def in_progress(self) -> bool:
+        """Return True while an OTA update is pending on the device."""
         fw = self._firmware()
         return bool(fw.get("pending_update", False)) if fw else False
 
     @property
     def release_url(self) -> str | None:
+        """Return the release notes URL for this firmware channel."""
         fw = self._firmware()
         if not fw:
             return None
-        if self._beta:
-            return fw.get("beta_release_url")
-        return fw.get("release_url")
+        url = fw.get("beta_release_url") if self._beta else fw.get("release_url")
+        return str(url) if url else None
 
     @property
     def supported_features(self) -> UpdateEntityFeature:
+        """Advertise OTA install features only on OTA-capable devices."""
         features = UpdateEntityFeature.RELEASE_NOTES
         fw = self._firmware()
         if fw and fw.get("ota_supported"):
@@ -125,6 +137,7 @@ class TronbytFirmwareUpdateEntity(CoordinatorEntity, UpdateEntity):
         return features
 
     def version_is_newer(self, latest_version: str, installed_version: str) -> bool:
+        """Delegate semver comparison to the server-computed availability flag."""
         fw = self._firmware()
         if fw is not None and installed_version == self.installed_version:
             if self._beta:
@@ -137,6 +150,7 @@ class TronbytFirmwareUpdateEntity(CoordinatorEntity, UpdateEntity):
         return latest_version != installed_version
 
     async def async_release_notes(self) -> str | None:
+        """Fetch cached markdown release notes lazily from the server."""
         fw = self._firmware()
         if not fw:
             return None
@@ -146,7 +160,7 @@ class TronbytFirmwareUpdateEntity(CoordinatorEntity, UpdateEntity):
         if not target_version:
             return None
         notes = await self.coordinator.async_get_firmware_release_notes(
-            self._deviceid, target_version
+            self._device_id, str(target_version)
         )
         if not isinstance(notes, dict):
             return None
@@ -156,14 +170,17 @@ class TronbytFirmwareUpdateEntity(CoordinatorEntity, UpdateEntity):
     async def async_install(
         self, version: str | None, backup: bool, **kwargs: Any
     ) -> None:
+        """Trigger an OTA firmware update for the device."""
         fw = self._firmware() or {}
         target_version = version
         if self._beta and target_version is None:
-            target_version = fw.get("latest_beta_version")
-            if not target_version:
+            beta_version = fw.get("latest_beta_version")
+            if not beta_version:
                 raise HomeAssistantError(
-                    "No beta firmware update is currently available."
+                    translation_domain=DOMAIN,
+                    translation_key="no_beta_firmware_available",
                 )
+            target_version = str(beta_version)
 
         force = False
         if target_version is not None:
@@ -178,5 +195,5 @@ class TronbytFirmwareUpdateEntity(CoordinatorEntity, UpdateEntity):
             force = not is_standard_upgrade
 
         await self.coordinator.async_trigger_ota(
-            self._deviceid, version=target_version, force=force
+            self._device_id, version=target_version, force=force
         )
