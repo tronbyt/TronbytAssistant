@@ -1,4 +1,78 @@
 {
+  "entity": {
+    "light": {
+      "brightness": {
+        "default": "mdi:television-ambient-light"
+      },
+      "night_mode_brightness": {
+        "default": "mdi:brightness-6"
+      },
+      "dim_mode_brightness": {
+        "default": "mdi:brightness-4"
+      }
+    },
+    "number": {
+      "app_cycle_time": {
+        "default": "mdi:timer-sand"
+      }
+    },
+    "select": {
+      "night_mode_app": {
+        "default": "mdi:application"
+      },
+      "pinned_app": {
+        "default": "mdi:pin"
+      },
+      "wifi_power_save": {
+        "default": "mdi:wifi-cog"
+      }
+    },
+    "switch": {
+      "night_mode_switch": {
+        "default": "mdi:brightness-auto"
+      },
+      "skip_display_version": {
+        "default": "mdi:counter"
+      },
+      "ap_mode": {
+        "default": "mdi:access-point"
+      },
+      "prefer_ipv6": {
+        "default": "mdi:ip-network"
+      },
+      "swap_colors": {
+        "default": "mdi:palette-swatch"
+      }
+    },
+    "text": {
+      "ssid": {
+        "default": "mdi:wifi"
+      },
+      "image_url": {
+        "default": "mdi:image"
+      },
+      "hostname": {
+        "default": "mdi:rename-box"
+      },
+      "sntp_server": {
+        "default": "mdi:clock-time-four-outline"
+      },
+      "syslog_addr": {
+        "default": "mdi:file-document-outline"
+      }
+    },
+    "time": {
+      "night_mode_start": {
+        "default": "mdi:weather-night"
+      },
+      "night_mode_end": {
+        "default": "mdi:weather-sunset-up"
+      },
+      "dim_mode_start": {
+        "default": "mdi:weather-sunset-down"
+      }
+    }
+  },
   "services": {
     "push": {
       "service": "mdi:monitor-share",

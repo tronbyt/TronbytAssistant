@@ -1,56 +1,88 @@
+"""Config, reauth, reconfigure, and options flows for TronbytAssistant."""
+
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlparse
 
-import aiohttp
-import voluptuous as vol
-
 from homeassistant import config_entries
+from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import (
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
+import voluptuous as vol
 
+from .api import (
+    TronbytApiClient,
+    TronbytAuthError,
+    TronbytError,
+    normalize_base_url,
+)
 from .const import CONF_API_URL, CONF_TOKEN, CONF_VERIFY_SSL, DOMAIN
 
 USER_DATA_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_API_URL): str,
-        vol.Required(CONF_TOKEN): str,
+        vol.Required(CONF_TOKEN): TextSelector(
+            TextSelectorConfig(type=TextSelectorType.PASSWORD)
+        ),
         vol.Optional(CONF_VERIFY_SSL, default=True): bool,
     }
 )
 
+REAUTH_DATA_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_TOKEN): TextSelector(
+            TextSelectorConfig(type=TextSelectorType.PASSWORD)
+        ),
+    }
+)
+
+
+class CannotConnect(HomeAssistantError):
+    """Error to indicate we cannot connect."""
+
+
+class InvalidAuth(HomeAssistantError):
+    """Error to indicate there is invalid auth."""
+
+
+class NoDevicesFound(HomeAssistantError):
+    """Error to indicate no devices were returned."""
+
+
+def _entry_title(api_url: str, devices: list[dict[str, Any]]) -> str:
+    """Build a human-readable config entry title from the server URL."""
+    parsed = urlparse(api_url)
+    title = parsed.hostname or parsed.netloc or api_url
+    if not title and devices:
+        return str(devices[0]["name"])
+    return title
+
 
 async def validate_input(
-    hass: HomeAssistant, data: dict[str, Any]
+    hass: HomeAssistant, data: Mapping[str, Any]
 ) -> list[dict[str, Any]]:
-    """Validate the user input allows us to connect.
-
-    Data has the keys from USER_DATA_SCHEMA with values provided by the user.
-    """
-    api_url = _normalize_base_url(data[CONF_API_URL])
-    token = data[CONF_TOKEN]
-    verify_ssl = data.get(CONF_VERIFY_SSL, True)
-
-    endpoint = f"{api_url}/v0/devices"
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/json",
-    }
+    """Validate user input allows connecting and returns at least one device."""
+    api_url = normalize_base_url(data[CONF_API_URL])
+    token = str(data[CONF_TOKEN])
+    verify_ssl = bool(data.get(CONF_VERIFY_SSL, True))
 
     session = async_get_clientsession(hass, verify_ssl=verify_ssl)
+    client = TronbytApiClient(session, api_url, token)
     try:
-        async with session.get(endpoint, headers=headers) as response:
-            if response.status == 401:
-                raise InvalidAuth
-            if response.status != 200:
-                raise CannotConnect
-            payload = await response.json()
-    except aiohttp.ClientError as err:
+        devices = await client.async_get_devices()
+    except TronbytAuthError as err:
+        raise InvalidAuth from err
+    except TronbytError as err:
         raise CannotConnect from err
 
-    devices = payload.get("devices") or []
     if not devices:
         raise NoDevicesFound
 
@@ -73,12 +105,15 @@ class TronbytAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
-    async def async_step_user(self, user_input: dict[str, Any] | None = None):
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle the initial step."""
         errors: dict[str, str] = {}
 
         if user_input is not None:
             try:
-                _normalize_base_url(user_input[CONF_API_URL])
+                api_url = normalize_base_url(user_input[CONF_API_URL])
             except ValueError:
                 errors["base"] = "invalid_url"
             else:
@@ -94,31 +129,27 @@ class TronbytAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     await self.async_set_unique_id(DOMAIN)
                     self._abort_if_unique_id_configured()
 
-                    api_url = _normalize_base_url(user_input[CONF_API_URL])
-                    parsed = urlparse(api_url)
-                    title = parsed.hostname or parsed.netloc or api_url
-                    if not title and devices:
-                        title = devices[0]["name"]
-
-                    if CONF_VERIFY_SSL not in user_input:
-                        user_input[CONF_VERIFY_SSL] = True
-
+                    entry_data = {
+                        CONF_API_URL: api_url,
+                        CONF_TOKEN: user_input[CONF_TOKEN],
+                        CONF_VERIFY_SSL: user_input.get(CONF_VERIFY_SSL, True),
+                    }
                     return self.async_create_entry(
-                        title=title,
-                        data=user_input,
+                        title=_entry_title(api_url, devices),
+                        data=entry_data,
                     )
 
         schema = self.add_suggested_values_to_schema(USER_DATA_SCHEMA, user_input)
-
         return self.async_show_form(
             step_id="user",
             data_schema=schema,
             errors=errors,
         )
 
-    async def async_step_import(self, user_input: dict[str, Any]):
+    async def async_step_import(self, user_input: dict[str, Any]) -> ConfigFlowResult:
+        """Handle YAML configuration import."""
         try:
-            _normalize_base_url(user_input.get(CONF_API_URL))
+            api_url = normalize_base_url(user_input.get(CONF_API_URL))
         except ValueError:
             return self.async_abort(reason="invalid_import")
 
@@ -126,53 +157,83 @@ class TronbytAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="invalid_import")
 
         try:
-            await validate_input(self.hass, user_input)
+            devices = await validate_input(self.hass, user_input)
         except InvalidAuth:
             return self.async_abort(reason="invalid_api_key")
         except NoDevicesFound:
             return self.async_abort(reason="no_devices_found")
-        except HomeAssistantError:
+        except CannotConnect:
             return self.async_abort(reason="cannot_connect")
 
         await self.async_set_unique_id(DOMAIN)
         self._abort_if_unique_id_configured()
 
-        api_url = _normalize_base_url(user_input[CONF_API_URL])
-        user_input[CONF_API_URL] = api_url
-
-        if CONF_VERIFY_SSL not in user_input:
-            user_input[CONF_VERIFY_SSL] = True
-
+        entry_data = {
+            CONF_API_URL: api_url,
+            CONF_TOKEN: user_input[CONF_TOKEN],
+            CONF_VERIFY_SSL: user_input.get(CONF_VERIFY_SSL, True),
+        }
         return self.async_create_entry(
-            title=urlparse(api_url).hostname or urlparse(api_url).netloc or api_url,
-            data=user_input,
+            title=_entry_title(api_url, devices),
+            data=entry_data,
         )
 
-    @staticmethod
-    @callback
-    def async_get_options_flow(
-        config_entry: config_entries.ConfigEntry,
-    ) -> config_entries.OptionsFlow:
-        return TronbytAssistantOptionsFlow(config_entry)
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Handle initiation of re-authentication when the API key fails."""
+        return await self.async_step_reauth_confirm()
 
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Confirm and validate a replacement API key."""
+        reauth_entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
 
-class TronbytAssistantOptionsFlow(config_entries.OptionsFlow):
-    """Handle options for the integration."""
+        if user_input is not None:
+            candidate = {
+                **reauth_entry.data,
+                CONF_TOKEN: user_input[CONF_TOKEN],
+            }
+            try:
+                await validate_input(self.hass, candidate)
+            except CannotConnect:
+                errors["base"] = "cannot_connect"
+            except InvalidAuth:
+                errors["base"] = "invalid_api_key"
+            except NoDevicesFound:
+                errors["base"] = "no_devices_found"
+            else:
+                return self.async_update_reload_and_abort(
+                    reauth_entry,
+                    data_updates={CONF_TOKEN: user_input[CONF_TOKEN]},
+                )
 
-    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
-        self._config_entry = config_entry
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=REAUTH_DATA_SCHEMA,
+            errors=errors,
+            description_placeholders={
+                "api_url": str(reauth_entry.data.get(CONF_API_URL, "")),
+            },
+        )
 
-    async def async_step_init(self, user_input: dict[str, Any] | None = None):
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Allow reconfiguring server URL, API key, and SSL verification."""
+        reconfigure_entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}
 
         if user_input is not None:
             try:
-                _normalize_base_url(user_input[CONF_API_URL])
+                api_url = normalize_base_url(user_input[CONF_API_URL])
             except ValueError:
                 errors["base"] = "invalid_url"
             else:
                 try:
-                    await validate_input(self.hass, user_input)
+                    devices = await validate_input(self.hass, user_input)
                 except CannotConnect:
                     errors["base"] = "cannot_connect"
                 except InvalidAuth:
@@ -180,41 +241,83 @@ class TronbytAssistantOptionsFlow(config_entries.OptionsFlow):
                 except NoDevicesFound:
                     errors["base"] = "no_devices_found"
                 else:
+                    entry_data = {
+                        CONF_API_URL: api_url,
+                        CONF_TOKEN: user_input[CONF_TOKEN],
+                        CONF_VERIFY_SSL: user_input.get(CONF_VERIFY_SSL, True),
+                    }
+                    return self.async_update_reload_and_abort(
+                        reconfigure_entry,
+                        title=_entry_title(api_url, devices),
+                        data_updates=entry_data,
+                    )
+
+        suggested = user_input or {
+            CONF_API_URL: reconfigure_entry.data.get(CONF_API_URL, ""),
+            CONF_VERIFY_SSL: reconfigure_entry.data.get(CONF_VERIFY_SSL, True),
+        }
+        schema = self.add_suggested_values_to_schema(USER_DATA_SCHEMA, suggested)
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=schema,
+            errors=errors,
+        )
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(
+        config_entry: config_entries.ConfigEntry,
+    ) -> config_entries.OptionsFlow:
+        """Return the options flow handler."""
+        return TronbytAssistantOptionsFlow()
+
+
+class TronbytAssistantOptionsFlow(config_entries.OptionsFlow):
+    """Handle options for the integration."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Allow updating connection settings via the options dialog."""
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            try:
+                api_url = normalize_base_url(user_input[CONF_API_URL])
+            except ValueError:
+                errors["base"] = "invalid_url"
+            else:
+                try:
+                    devices = await validate_input(self.hass, user_input)
+                except CannotConnect:
+                    errors["base"] = "cannot_connect"
+                except InvalidAuth:
+                    errors["base"] = "invalid_api_key"
+                except NoDevicesFound:
+                    errors["base"] = "no_devices_found"
+                else:
+                    updated_data = {
+                        CONF_API_URL: api_url,
+                        CONF_TOKEN: user_input[CONF_TOKEN],
+                        CONF_VERIFY_SSL: user_input.get(CONF_VERIFY_SSL, True),
+                    }
                     self.hass.config_entries.async_update_entry(
-                        self._config_entry, data=user_input
+                        self.config_entry,
+                        title=_entry_title(api_url, devices),
+                        data=updated_data,
+                    )
+                    self.hass.config_entries.async_schedule_reload(
+                        self.config_entry.entry_id
                     )
                     return self.async_create_entry(title="", data={})
 
-        current_config = self._config_entry.data
-        schema = self.add_suggested_values_to_schema(USER_DATA_SCHEMA, current_config)
-
+        suggested = user_input or {
+            CONF_API_URL: self.config_entry.data.get(CONF_API_URL, ""),
+            CONF_VERIFY_SSL: self.config_entry.data.get(CONF_VERIFY_SSL, True),
+        }
+        schema = self.add_suggested_values_to_schema(USER_DATA_SCHEMA, suggested)
         return self.async_show_form(
             step_id="init",
             data_schema=schema,
             errors=errors,
         )
-
-
-class CannotConnect(HomeAssistantError):
-    """Error to indicate we cannot connect."""
-
-
-class InvalidAuth(HomeAssistantError):
-    """Error to indicate there is invalid auth."""
-
-
-class NoDevicesFound(HomeAssistantError):
-    """Error to indicate no devices were returned."""
-
-
-def _normalize_base_url(url: str) -> str:
-    if not url:
-        raise ValueError
-    parsed = urlparse(url)
-    if not parsed.scheme or not parsed.netloc:
-        raise ValueError
-    path = parsed.path.rstrip("/")
-    normalized = f"{parsed.scheme}://{parsed.netloc}"
-    if path:
-        normalized += path
-    return normalized

@@ -1,130 +1,111 @@
+"""Number entities for Tronbyt device configuration."""
+
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
-from homeassistant.components.number import NumberEntity, NumberMode
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.components.number import (
+    NumberDeviceClass,
+    NumberEntity,
+    NumberEntityDescription,
+    NumberMode,
+)
+from homeassistant.const import EntityCategory, UnitOfTime
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.entity import EntityCategory
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DATA_COORDINATOR, DOMAIN
-from .device import build_device_info
+from .coordinator import TronbytConfigEntry, TronbytCoordinator
+from .entity import TronbytEntity
+
+PARALLEL_UPDATES = 0
 
 
-@dataclass(frozen=True)
-class TronbytNumberDescription:
-    key: str
-    translation_key: str | None
-    icon: str | None
-    min_value: float
-    max_value: float
-    step: float
+@dataclass(frozen=True, kw_only=True)
+class TronbytNumberDescription(NumberEntityDescription):
+    """Describe a Tronbyt numeric configuration entity."""
+
     value_fn: Callable[[dict[str, Any]], float | None]
     patch_key: str
-    unit: str | None = None
-    device_class: str | None = None
-    entity_registry_enabled_default: bool = True
-    entity_category: EntityCategory | None = None
 
 
 NUMBER_DESCRIPTIONS: tuple[TronbytNumberDescription, ...] = (
     TronbytNumberDescription(
         key="interval",
         translation_key="app_cycle_time",
-        icon="mdi:timer-sand",
-        min_value=1,
-        max_value=3600,
-        step=1,
+        device_class=NumberDeviceClass.DURATION,
+        native_min_value=1,
+        native_max_value=3600,
+        native_step=1,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        entity_category=EntityCategory.CONFIG,
         value_fn=lambda device: device.get("interval"),
         patch_key="intervalSec",
-        unit="s",
-        entity_category=EntityCategory.CONFIG,
     ),
 )
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: TronbytConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    coordinator = hass.data.get(DOMAIN, {}).get(DATA_COORDINATOR)
-    if coordinator is None or not coordinator.data:
-        return
+    """Set up Tronbyt number entities with dynamic device discovery."""
+    coordinator = entry.runtime_data
+    known_devices: set[str] = set()
 
-    entities: list[TronbytNumber] = []
-    for description in NUMBER_DESCRIPTIONS:
-        for device in coordinator.data:
-            device_id = device.get("id")
-            if device_id is None:
+    @callback
+    def _async_add_new_entities() -> None:
+        if not coordinator.data:
+            return
+        new_entities: list[TronbytNumber] = []
+        for device_id in coordinator.data:
+            if device_id in known_devices:
                 continue
-            entities.append(TronbytNumber(coordinator, device_id, description))
+            known_devices.add(device_id)
+            for description in NUMBER_DESCRIPTIONS:
+                new_entities.append(TronbytNumber(coordinator, device_id, description))
+        if new_entities:
+            async_add_entities(new_entities)
 
-    if entities:
-        async_add_entities(entities)
+    _async_add_new_entities()
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_new_entities))
 
 
-class TronbytNumber(CoordinatorEntity, NumberEntity):
+class TronbytNumber(TronbytEntity, NumberEntity):
     """Configurable numeric value backed by the Tronbyt API."""
 
-    _attr_has_entity_name = True
+    entity_description: TronbytNumberDescription
     _attr_mode = NumberMode.BOX
 
     def __init__(
         self,
-        coordinator,
+        coordinator: TronbytCoordinator,
         device_id: str,
         description: TronbytNumberDescription,
     ) -> None:
-        super().__init__(coordinator)
-        self._description = description
-        self._deviceid = device_id
+        super().__init__(coordinator, device_id)
+        self.entity_description = description
         self._attr_unique_id = f"tronbyt-{description.key}-{device_id}"
-        self._attr_icon = description.icon
-        self._attr_native_min_value = description.min_value
-        self._attr_native_max_value = description.max_value
-        self._attr_native_step = description.step
-        self._attr_native_unit_of_measurement = description.unit
-        self._attr_device_class = description.device_class
-        self._attr_translation_key = description.translation_key
-        self._attr_entity_registry_enabled_default = (
-            description.entity_registry_enabled_default
-        )
-        self._attr_entity_category = description.entity_category
-
-    def _device(self) -> dict[str, Any] | None:
-        for device in self.coordinator.data or []:
-            if device.get("id") == self._deviceid:
-                return device
-        return None
-
-    @property
-    def available(self) -> bool:
-        return self._device() is not None
 
     @property
     def native_value(self) -> float | None:
+        """Return the current integer value from coordinator state."""
         device = self._device()
         if not device:
             return None
-        value = self._description.value_fn(device)
+        value = self.entity_description.value_fn(device)
         if value is None:
             return None
-        return int(round(value))
-
-    @property
-    def device_info(self) -> dict[str, Any]:
-        return build_device_info(self._device(), self._deviceid)
+        return round(value)
 
     async def async_set_native_value(self, value: float) -> None:
-        value = max(
-            self._attr_native_min_value,
-            min(self._attr_native_max_value, value),
-        )
+        """Clamp and patch the numeric setting on the Tronbyt device."""
+        min_val = self.native_min_value
+        max_val = self.native_max_value
+        clamped = max(min_val, min(max_val, value))
         await self.coordinator.async_patch_device(
-            self._deviceid,
-            {self._description.patch_key: int(value)},
+            self._device_id,
+            {self.entity_description.patch_key: int(clamped)},
         )
