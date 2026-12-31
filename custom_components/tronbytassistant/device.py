@@ -17,25 +17,20 @@ def build_device_info(
     device = device or {}
     info = device.get("info") or {}
 
-    device_info = DeviceInfo(
+    firmware = info.get("firmware_version")
+    hardware = info.get("firmware_type")
+    mac_address = info.get("mac_address")
+
+    return DeviceInfo(
         identifiers={(DOMAIN, device_id)},
         name=device.get("name") or device_id,
         manufacturer="Tronbyt",
         model=device.get("type") or "Display",
+        sw_version=str(firmware) if firmware else None,
+        hw_version=str(hardware) if hardware else None,
+        connections=(
+            {(CONNECTION_NETWORK_MAC, str(mac_address).lower())}
+            if mac_address
+            else set()
+        ),
     )
-
-    firmware = info.get("firmware_version")
-    if firmware:
-        device_info["sw_version"] = str(firmware)
-
-    hardware = info.get("firmware_type")
-    if hardware:
-        device_info["hw_version"] = str(hardware)
-
-    mac_address = info.get("mac_address")
-    if mac_address:
-        device_info["connections"] = {
-            (CONNECTION_NETWORK_MAC, str(mac_address).lower()),
-        }
-
-    return device_info
